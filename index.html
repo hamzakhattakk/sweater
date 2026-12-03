@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fde9e2">
+<link rel="icon" href="data:,">
+<title>tap the sweater</title>
+
+<style>
+/* =========================================================
+   DESIGN SETTINGS: colours, sweater size, idle animation
+   ========================================================= */
+:root {
+  --bg: #f4c2c2;               /* page background (soft blush) */
+  --glow: #f9dfdf;             /* soft light behind the sweater */
+  --ink: #5a3340;              /* intro text colour (plum-brown) */
+  --sweater-size: min(64vw, 44vh, 340px);  /* width of the sweater GIF */
+  --float-distance: 8px;       /* how far the sweater drifts when idle */
+  --float-speed: 5s;           /* seconds per idle float cycle */
+  --font: Georgia, "Iowan Old Style", "Palatino Linotype", "Noto Serif", serif;
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  overflow: hidden;            /* never scroll; messages stay inside the screen */
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- Opening screen ---------- */
+.intro {
+  position: fixed; inset: 0; z-index: 30;
+  display: flex; align-items: center; justify-content: center;
+  padding: 32px; text-align: center; cursor: pointer;
+  touch-action: manipulation;
+  background: radial-gradient(70% 55% at 50% 45%, var(--glow) 0%, transparent 70%), var(--bg);
+  transition: opacity .8s ease, transform .8s ease;
+}
+.intro:focus-visible { outline: none; }
+.intro-text {
+  max-width: 13em;
+  font-size: clamp(1.6rem, 7vw, 2.5rem);
+  font-style: italic; font-weight: 400; line-height: 1.3;
+  animation: introIn 1.4s ease both;
+}
+.intro.is-leaving { opacity: 0; transform: scale(1.04); pointer-events: none; }  /* the transition out */
+@keyframes introIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* ---------- Main screen ---------- */
+.stage {
+  position: fixed; inset: 0; z-index: 10;
+  display: flex; align-items: center; justify-content: center;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: radial-gradient(55% 45% at 50% 50%, var(--glow) 0%, transparent 72%), var(--bg);
+  opacity: 0; transition: opacity 1s ease .15s;
+}
+.stage.is-ready { opacity: 1; }
+
+/* Four nested layers so animations never fight each other:
+   wrap = entrance | button = click squish | float = idle drift | img = hover */
+.sweater-wrap { transform: translateY(14px) scale(.95); transition: transform 1s cubic-bezier(.2, .9, .3, 1.15) .15s; }
+.stage.is-ready .sweater-wrap { transform: none; }
+
+.sweater-btn {
+  display: block; background: none; border: 0; cursor: pointer; border-radius: 24px;
+  -webkit-appearance: none; appearance: none;
+  touch-action: manipulation;                       /* fast taps, no double-tap zoom */
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+.sweater-btn:focus-visible { outline: 3px solid rgba(140, 63, 85, .55); outline-offset: 8px; }
+
+.sweater-float { display: block; animation: idle var(--float-speed) ease-in-out infinite; will-change: transform; }
+@keyframes idle {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50%      { transform: translateY(calc(var(--float-distance) * -1)) scale(1.015); }
+}
+.sweater-img {
+  display: block; width: var(--sweater-size); height: auto;
+  pointer-events: none; -webkit-user-drag: none; user-select: none;
+  transition: transform .35s ease;
+}
+@media (hover: hover) { .sweater-btn:hover .sweater-img { transform: scale(1.035) rotate(-1deg); } }
+
+/* ---------- Message bursts ---------- */
+.burst-layer { position: fixed; inset: 0; z-index: 20; pointer-events: none; overflow: hidden; }
+.burst {
+  position: absolute; left: 0; top: 0; opacity: 0;
+  width: max-content; max-width: min(240px, 70vw);
+  text-align: center; font-style: italic; font-weight: 700;
+  font-size: clamp(1.05rem, 4vw, 1.4rem); line-height: 1.25;
+  text-shadow: 0 0 8px var(--bg), 0 0 16px var(--bg);   /* soft halo keeps text readable */
+  will-change: transform, opacity;
+  -webkit-user-select: none; user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sweater-float, .intro-text { animation: none; }
+  .sweater-wrap { transform: none; transition: none; }
+}
+</style>
+</head>
+
+<body>
+
+<!-- OPENING SCREEN: edit the text here. Tap anywhere to continue. -->
+<div class="intro" id="intro" role="button" tabindex="0">
+  <p class="intro-text">heyy tap on the sweater okay?</p>
+</div>
+
+<!-- MAIN SCREEN -->
+<main class="stage" id="stage" inert>
+  <div class="sweater-wrap">
+    <button class="sweater-btn" id="sweaterBtn" type="button" aria-label="Tap the sweater for a little reassurance">
+      <span class="sweater-float"><img class="sweater-img" id="sweaterImg" alt="" draggable="false"></span>
+    </button>
+  </div>
+</main>
+
+<div class="burst-layer" id="burstLayer" aria-hidden="true"></div>
+<div class="sr-only" id="announcer" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+/* =========================================================
+   1. EDIT ME: REASSURANCE MESSAGES
+   Add, remove or change lines freely. Keep each one in
+   quotes and followed by a comma. One random line appears
+   per tap, and never the same line twice in a row.
+   ========================================================= */
+const reassuranceMessages = [
+  "you're doing better than you think",
+  "it's okay to rest",
+  "you are loved, exactly as you are",
+  "one small step is still a step",
+  "take a slow, deep breath",
+  "you've gotten through hard days before",
+  "be gentle with yourself today",
+  "you matter more than you know"
+];
+
+/* =========================================================
+   2. EDIT ME: SOUND EFFECT (optional)
+   enabled: false -> no sound ever plays.
+   volume: 0 (silent) to 1 (full).
+   ========================================================= */
+const soundSettings = {
+  enabled: false,
+  soundFile: "assets/sounds/sweater-click.mp3",
+  volume: 0.35
+};
+
+/* =========================================================
+   3. OTHER SETTINGS
+   ========================================================= */
+const displaySettings = {
+  sweaterImage: "sweater.gif",   // your sweater GIF
+  messageEnterMs: 450,                         // pop-in time
+  messageHoldMs: [1100, 1800],                 // fully visible for a random time between these [min, max]
+  messageExitMs: 700,                          // fade-out time
+  maxExtraDistance: 90,                        // how far (px) messages may float from the sweater
+  messageColors: ["#8c3f55", "#a4573f", "#6f4a7a", "#7a5030"]  // each message picks one
+};
+
+/* =========================================================
+   Everything below is the engine. You shouldn't need to edit it.
+   ========================================================= */
+const intro = document.getElementById("intro");
+const stage = document.getElementById("stage");
+const sweaterBtn = document.getElementById("sweaterBtn");
+const sweaterImg = document.getElementById("sweaterImg");
+const burstLayer = document.getElementById("burstLayer");
+const announcer = document.getElementById("announcer");
+
+const rand = (min, max) => min + Math.random() * (max - min);
+const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
+const prefersReducedMotion = () =>
+  !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+/* ---------- Sweater image (with a simple stand-in if the GIF is missing) ---------- */
+const FALLBACK_SWEATER = "data:image/svg+xml;utf8," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">' +
+  '<path fill="#d9899b" d="M62 34l28-8q10 14 20 0l28 8 44 56-26 20-14-16v72q0 6-6 6H64q-6 0-6-6V94L44 110 18 90z"/>' +
+  '<path fill="#c4707f" d="M58 156h84v10q0 6-6 6H64q-6 0-6-6z"/></svg>'
+);
+sweaterImg.addEventListener("error", function () {
+  if (sweaterImg.dataset.fallback) return;       // avoid loops
+  sweaterImg.dataset.fallback = "1";
+  sweaterImg.src = FALLBACK_SWEATER;
+});
+sweaterImg.src = displaySettings.sweaterImage;
+
+/* ---------- Opening screen -> main screen (happens once) ---------- */
+let introDone = false;
+function enterMainScreen() {
+  if (introDone) return;
+  introDone = true;
+  intro.classList.add("is-leaving");
+  stage.classList.add("is-ready");
+  stage.removeAttribute("inert");
+  setTimeout(function () {
+    intro.remove();
+    sweaterBtn.focus({ preventScroll: true });
+  }, 900);
+}
+intro.addEventListener("click", enterMainScreen);
+intro.addEventListener("keydown", function (e) {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); enterMainScreen(); }
+});
+
+/* ---------- Random message, never the same twice in a row ---------- */
+const validMessages = reassuranceMessages.filter(m => typeof m === "string" && m.trim() !== "");
+let lastMessageIndex = -1;
+function pickMessage() {
+  const n = validMessages.length;
+  if (n === 0) return null;                       // empty list: do nothing, don't crash
+  if (n === 1) return validMessages[0];
+  let i = Math.floor(Math.random() * (n - 1));    // choose among the other n-1 messages
+  if (lastMessageIndex >= 0 && i >= lastMessageIndex) i++;
+  lastMessageIndex = i;
+  return validMessages[i];
+}
+
+/* ---------- Sound (optional) ---------- */
+let soundBroken = false;
+if (soundSettings.enabled) {
+  const probe = new Audio(soundSettings.soundFile);   // only used to notice a missing file; never played
+  probe.preload = "auto";
+  probe.addEventListener("error", function () { soundBroken = true; });
+}
+function playClickSound() {
+  if (!soundSettings.enabled || soundBroken) return;
+  try {
+    const a = new Audio(soundSettings.soundFile);     // new Audio per tap = overlapping sounds are fine
+    const v = Number(soundSettings.volume);
+    a.volume = isFinite(v) ? clamp(v, 0, 1) : 0.35;
+    const p = a.play();
+    if (p && typeof p.catch === "function") p.catch(function () {});   // blocked or invalid file: ignore
+  } catch (err) { /* ignore */ }
+}
+
+/* ---------- Click squish on the sweater ---------- */
+function squishSweater() {
+  if (typeof sweaterBtn.animate !== "function" || prefersReducedMotion()) return;
+  sweaterBtn.animate([
+    { transform: "scale(1)" },
+    { transform: "scale(0.94, 1.04)", offset: 0.25 },
+    { transform: "scale(1.04, 0.97)", offset: 0.55 },
+    { transform: "scale(1)" }
+  ], { duration: 420, easing: "ease-out" });
+}
+
+/* ---------- Finding a free spot for a message ---------- */
+const activeRects = new Set();   // where messages currently are, so new ones avoid them
+
+function overlapArea(a, b) {
+  const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+function grow(r, m) { return { left: r.left - m, top: r.top - m, right: r.right + m, bottom: r.bottom + m }; }
+
+function findSpot(w, h) {
+  const vw = burstLayer.clientWidth, vh = burstLayer.clientHeight, edge = 12;
+  const s = sweaterBtn.getBoundingClientRect();
+  const cx = (s.left + s.right) / 2, cy = (s.top + s.bottom) / 2;
+  const core = {                                   // messages may graze the sweater's edges, not cover its middle
+    left: s.left + s.width * 0.1, right: s.right - s.width * 0.1,
+    top: s.top + s.height * 0.1, bottom: s.bottom - s.height * 0.1
+  };
+  let best = null, bestScore = Infinity;
+
+  for (let i = 0; i < 60; i++) {
+    // try a random direction around the sweater, near or far
+    const angle = Math.random() * Math.PI * 2;
+    const gap = rand(0, displaySettings.maxExtraDistance);
+    const x = cx + Math.cos(angle) * (s.width / 2 + w / 2 + gap);
+    const y = cy + Math.sin(angle) * (s.height / 2 + h / 2 + gap);
+    const rect = { left: x - w / 2, top: y - h / 2, right: x + w / 2, bottom: y + h / 2 };
+
+    // penalties: covering the sweater, hitting other messages, leaving the screen
+    let score = overlapArea(rect, core) * 4;
+    activeRects.forEach(function (r) { score += overlapArea(rect, grow(r, 8)); });
+    const outX = Math.max(0, edge - rect.left) + Math.max(0, rect.right - (vw - edge));
+    const outY = Math.max(0, edge - rect.top) + Math.max(0, rect.bottom - (vh - edge));
+    score += (outX * h + outY * w) * 4;
+
+    if (score < bestScore) { best = rect; bestScore = score; }
+    if (score === 0) break;                        // perfect spot found
+  }
+
+  // safety net: always end up fully inside the screen
+  const left = clamp(best.left, edge, Math.max(edge, vw - edge - w));
+  const top = clamp(best.top, edge, Math.max(edge, vh - edge - h));
+  return { left: left, top: top, right: left + w, bottom: top + h };
+}
+
+/* ---------- Spawn one message burst ---------- */
+function spawnMessage(text) {
+  const el = document.createElement("div");
+  el.className = "burst";
+  el.textContent = text;
+  el.style.color = displaySettings.messageColors[Math.floor(Math.random() * displaySettings.messageColors.length)] || "";
+  burstLayer.appendChild(el);
+
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const rect = findSpot(w, h);
+  el.style.left = rect.left + "px";
+  el.style.top = rect.top + "px";
+  activeRects.add(rect);
+
+  // random variation: how far it "bursts" from the sweater, tilt, size, brightness, drift
+  const s = sweaterBtn.getBoundingClientRect();
+  const sx = (s.left + s.width / 2 - (rect.left + w / 2)) * 0.45;
+  const sy = (s.top + s.height / 2 - (rect.top + h / 2)) * 0.45;
+  const rot0 = rand(-14, 14), rot1 = rot0 * 0.35;
+  const size = rand(0.95, 1.1), peak = rand(0.88, 1), drift = rand(10, 22);
+  const enter = displaySettings.messageEnterMs, exit = displaySettings.messageExitMs;
+  const hold = rand(displaySettings.messageHoldMs[0], displaySettings.messageHoldMs[1]);
+  const total = enter + hold + exit;
+  const t1 = enter / total, t2 = (enter + hold) / total;
+
+  const frames = prefersReducedMotion() ? [
+    { opacity: 0, offset: 0 },
+    { opacity: peak, offset: t1 },
+    { opacity: peak, offset: t2 },
+    { opacity: 0, offset: 1 }
+  ] : [
+    { opacity: 0, offset: 0, easing: "cubic-bezier(.2,.9,.3,1.35)",
+      transform: "translate(" + sx + "px," + sy + "px) scale(0.3) rotate(" + rot0 + "deg)" },
+    { opacity: peak, offset: t1, easing: "linear",
+      transform: "translate(0px,0px) scale(" + size + ") rotate(" + rot1 + "deg)" },
+    { opacity: peak, offset: t2, easing: "ease-in",
+      transform: "translate(0px," + (-drift * 0.35) + "px) scale(" + size + ") rotate(" + rot1 + "deg)" },
+    { opacity: 0, offset: 1,
+      transform: "translate(0px," + (-drift) + "px) scale(" + (size * 0.94) + ") rotate(" + rot1 + "deg)" }
+  ];
+
+  const cleanup = function () { el.remove(); activeRects.delete(rect); };
+  if (typeof el.animate !== "function") {          // very old browsers: simple show/hide
+    el.style.opacity = "1";
+    setTimeout(cleanup, total);
+    return;
+  }
+  const anim = el.animate(frames, { duration: total, fill: "forwards" });
+  anim.onfinish = cleanup;
+  anim.oncancel = cleanup;
+}
+
+/* ---------- The tap itself ---------- */
+sweaterBtn.addEventListener("click", function () {
+  squishSweater();
+  playClickSound();
+  const text = pickMessage();
+  if (text) {
+    spawnMessage(text);
+    announcer.textContent = text;                  // for screen readers
+  }
+});
+</script>
+</body>
+</html>
